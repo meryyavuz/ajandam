@@ -453,7 +453,7 @@ nav .tab.on svg{transform:translateY(-2px) scale(1.1)}
 #sheet{visibility:hidden;transition:transform .5s cubic-bezier(.2,1,.3,1),visibility 0s .5s}
 #sheet.on{transform:none;visibility:visible;transition:transform .5s cubic-bezier(.2,1,.3,1),visibility 0s}
 .grab{width:44px;height:5px;border-radius:5px;background:var(--line);margin:0 auto 12px}
-.listen{width:96px;height:96px;margin:10px auto 8px;border-radius:50%;background:var(--primary);display:grid;place-items:center;position:relative}
+.listen{cursor:pointer;width:96px;height:96px;margin:10px auto 8px;border-radius:50%;background:var(--primary);display:grid;place-items:center;position:relative}
 .listen svg{width:40px;height:40px;stroke:var(--petal);fill:none;stroke-width:1.8;position:relative;z-index:2}
 .listen.live::before,.listen.live::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid var(--gold);animation:pulse 1.6s ease-out infinite}
 .listen.live::after{animation-delay:.8s}
@@ -1199,27 +1199,40 @@ function showPreview(){
   parsed = parse(heardText);
   $('#preview').innerHTML = parsed.label; $('#preview').classList.remove('hidden');
 }
+let recTimer = null, gotResult = false;
+function getRec(){
+  if (rec) return rec;
+  rec = new SR(); rec.lang = 'tr-TR'; rec.interimResults = true; rec.continuous = false;
+  rec.onresult = e => { gotResult = true; clearTimeout(recTimer); heardText = [...e.results].map(r=>r[0].transcript).join(' '); $('#heard').textContent = '“'+heardText+'”'; showPreview(); };
+  rec.onend = () => { $('#listenDot').classList.remove('live'); clearTimeout(recTimer); if (!gotResult && $('#sheet').classList.contains('on')) fallback('Duyamadım 🙈 Mikrofona dokunup tekrar dene ya da klavyedeki 🎙️ ile söyle:', true); };
+  rec.onerror = ev => { $('#listenDot').classList.remove('live'); clearTimeout(recTimer); if (ev.error === 'aborted') return; fallback(ev.error === 'no-speech' ? 'Duyamadım 🙈 Mikrofona dokunup tekrar dene ya da klavyedeki 🎙️ ile söyle:' : 'Mikrofon açılamadı. Klavyedeki 🎙️ ile söyleyebilirsin:', ev.error === 'no-speech'); };
+  return rec;
+}
+function startRec(){
+  if (!SR) { fallback(); return; }
+  gotResult = false; $('#heard').textContent = '…';
+  try {
+    const r = getRec();
+    try { r.start(); } catch(e) { try { r.abort(); } catch(_){} rec = null; getRec().start(); }
+    $('#listenDot').classList.add('live');
+    clearTimeout(recTimer);
+    recTimer = setTimeout(() => { if (!gotResult) { try { rec && rec.abort(); } catch(e){} rec = null; $('#listenDot').classList.remove('live'); fallback('Duyamadım 🙈 Mikrofona dokunup tekrar dene ya da klavyedeki 🎙️ ile söyle:', true); } }, 7000);
+  } catch(err) { rec = null; fallback(); }
+}
 function openSheet(){
   heardText = ''; parsed = null;
   $('#heard').textContent = '…'; $('#preview').classList.add('hidden');
+  $('#typeBox').classList.add('hidden'); $('#typeBox').value = '';
   $('#sheetBg').classList.add('on'); $('#sheet').classList.add('on');
-  if (SR) {
-    try {
-      rec = new SR(); rec.lang = 'tr-TR'; rec.interimResults = true; rec.continuous = false;
-      rec.onresult = e => { heardText = [...e.results].map(r=>r[0].transcript).join(' '); $('#heard').textContent = '“'+heardText+'”'; showPreview(); };
-      rec.onend = () => $('#listenDot').classList.remove('live');
-      rec.onerror = ev => { $('#listenDot').classList.remove('live'); fallback('Mikrofon açılamadı ('+ev.error+'). Klavyeyle dikte edebilirsin:'); };
-      rec.start(); $('#listenDot').classList.add('live');
-      $('#typeBox').classList.add('hidden');
-    } catch(err) { fallback(); }
-  } else fallback();
+  startRec();
 }
-function fallback(msg){
+$('#listenDot').onclick = () => { if (!$('#listenDot').classList.contains('live')) startRec(); };
+function fallback(msg, noFocus){
   $('#heard').textContent = msg || 'Bu tarayıcıda doğrudan dinleme yok.';
-  $('#typeBox').classList.remove('hidden'); $('#typeBox').value=''; setTimeout(()=>$('#typeBox').focus(),350);
+  $('#typeBox').classList.remove('hidden'); if (!noFocus) setTimeout(()=>$('#typeBox').focus(),350);
 }
 $('#typeBox').addEventListener('input', e => { heardText = e.target.value; showPreview(); });
-function closeSheet(){ try{ rec && rec.abort(); }catch(e){} $('#listenDot').classList.remove('live'); $('#sheetBg').classList.remove('on'); $('#sheet').classList.remove('on'); $('#typeBox').blur(); }
+function closeSheet(){ clearTimeout(recTimer); try{ rec && rec.abort(); }catch(e){} rec = null; $('#listenDot').classList.remove('live'); $('#sheetBg').classList.remove('on'); $('#sheet').classList.remove('on'); $('#typeBox').blur(); }
 $('#micBtn').onclick = openSheet;
 $('#cancelBtn').onclick = closeSheet; $('#sheetBg').onclick = closeSheet;
 $('#saveBtn').onclick = () => {
@@ -1244,7 +1257,7 @@ function petals(n){
   }
 }
 $('#openBtn').onclick = () => { $('#step1').classList.add('hidden'); $('#introFrom').classList.add('hidden'); $('#step2').classList.remove('hidden'); petals(22); };
-$('#startBtn').onclick = () => { $('#intro').classList.add('leave'); setTimeout(()=>$('#intro').classList.add('hidden'),800); };
+$('#startBtn').onclick = () => { S.introSeen = true; save(); $('#intro').classList.add('leave'); setTimeout(()=>$('#intro').classList.add('hidden'),800); };
 $('#replayBtn').onclick = () => {
   const intro = $('#intro'), clone = intro.cloneNode(true);
   intro.replaceWith(clone); clone.classList.remove('hidden','leave');
@@ -1326,9 +1339,14 @@ function openBday(){
 $('#bdayTest').onclick = openBday;
 
 renderToday();
-$('#lockTest').onclick = () => { localStorage.removeItem('ajanda-paket'); location.reload(); };
+$('#lockTest').onclick = () => { try { localStorage.removeItem('ajanda-paket'); } catch(e) {} location.reload(); };
 // Doğum gününde normal açılış yerine doğum günü açılışı gelir
-if (iso(TODAY) === BDAY) { $('#intro').classList.add('hidden'); openBday(); } else $('#intro').classList.remove('hidden');
+// Yeni yıl açılışı yalnızca ilk açılışta, doğum günü açılışı o gün yalnızca bir kez gelir
+// (ikisi de "↺ açılış" ve takvimden tekrar izlenebilir)
+const bdKey = String(TODAY.getFullYear());
+if (iso(TODAY) === BDAY && S.bdaySeen !== bdKey) { S.bdaySeen = bdKey; save(); $('#intro').classList.add('hidden'); openBday(); }
+else if (!S.introSeen || DRAFT) $('#intro').classList.remove('hidden');
+else $('#intro').classList.add('hidden');
 }
 // ---- Hediye kodu ----
 // Kod → PBKDF2 (600 000 tur) → ilk 32 bayt AES-GCM anahtarı, sonraki 8 bayt paketin adı.
